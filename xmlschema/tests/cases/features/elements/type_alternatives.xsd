@@ -2,18 +2,43 @@
 <!-- XSD 1.1 schema example with defaultAttributes -->
 <xs:schema xmlns:ns="ns" xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="ns">
 
-    <xs:attribute name="choice" type="xs:string"/>
-
     <xs:element name="value" type="ns:node-type">
-        <xs:alternative test="@choice='int'" type="xs:integer"/>
-        <xs:alternative test="@choice='float'" type="xs:float"/>
+        <xs:alternative test="@choice='int'" type="ns:int-node"/>
+        <xs:alternative test="@choice='float'" type="ns:float-node"/>
+        <xs:alternative test="@choice='bool'" type="ns:bool-node"/>
     </xs:element>
 
     <xs:complexType name="node-type" mixed="true">
+        <xs:attribute name="choice" type="xs:string"/>
+    </xs:complexType>
+
+    <xs:complexType name="int-node">
         <xs:simpleContent>
-            <xs:extension base="xs:string">
-                <xs:attribute ref="choice"/>
-            </xs:extension>
+            <xs:restriction base="ns:node-type">
+                <xs:simpleType>
+                    <xs:restriction base="xs:int"/>
+                </xs:simpleType>
+            </xs:restriction>
+        </xs:simpleContent>
+    </xs:complexType>
+
+    <xs:complexType name="float-node">
+        <xs:simpleContent>
+            <xs:restriction base="ns:node-type">
+                <xs:simpleType>
+                    <xs:restriction base="xs:float"/>
+                </xs:simpleType>
+            </xs:restriction>
+        </xs:simpleContent>
+    </xs:complexType>
+
+    <xs:complexType name="bool-node">
+        <xs:simpleContent>
+            <xs:restriction base="ns:node-type">
+                <xs:simpleType>
+                    <xs:restriction base="xs:boolean"/>
+                </xs:simpleType>
+            </xs:restriction>
         </xs:simpleContent>
     </xs:complexType>
 
