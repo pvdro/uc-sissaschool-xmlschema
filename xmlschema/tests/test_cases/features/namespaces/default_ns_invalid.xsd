@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  An invalid usage of the default namespace, that doesn't map to targetNamespace.
+  An invalid usage of the default namespace: it isn't mapped to targetNamespace.
   -->
 <xs:schema
   xmlns:xs="http://www.w3.org/2001/XMLSchema"
