@@ -11,24 +11,41 @@
 """
 Loads and runs tests concerning the building of XSD schemas with the 'xmlschema' package.
 """
+import os
+
+from xmlschema.testing import get_test_program_args_parser, print_test_header, \
+    tests_factory, make_schema_test_class
+
+DEFAULT_TESTFILES = os.path.join(os.path.dirname(__file__), 'test_cases/testfiles')
+
+
 if __name__ == '__main__':
     import unittest
-    import os
 
-    from xmlschema.testing import print_test_header, tests_factory, make_schema_test_class
+    args = get_test_program_args_parser(DEFAULT_TESTFILES).parse_args()
 
-    def load_tests(loader, tests, pattern):
-        validators_dir = os.path.join(os.path.dirname(__file__), 'validators')
-        validators_tests = loader.discover(start_dir=validators_dir, pattern=pattern or '*')
-        tests.addTests(validators_tests)
-        return tests
+    schema_tests = tests_factory(
+        test_class_builder=make_schema_test_class,
+        testfiles=args.testfiles,
+        suffix='xsd',
+        check_with_lxml=args.lxml,
+    )
+    globals().update(schema_tests)
 
+    argv = [__file__]
+    if args.tb_locals:
+        argv.append('--local')
+    for pattern in args.patterns:
+        argv.append('-k')
+        argv.append(pattern)
+
+    print_test_header()
+    unittest.main(argv=argv, verbosity=args.verbosity, failfast=args.failfast,
+                  catchbreak=args.catchbreak, buffer=args.buffer)
+else:
     # Creates schema tests from XSD files
     globals().update(tests_factory(
         test_class_builder=make_schema_test_class,
         suffix='xsd',
-        test_dir=os.path.dirname(os.path.abspath(__file__))
+        testfiles=DEFAULT_TESTFILES
     ))
-
-    print_test_header()
-    unittest.main()
