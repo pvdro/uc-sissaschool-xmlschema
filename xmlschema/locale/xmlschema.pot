@@ -856,6 +856,11 @@ msgstr ""
 msgid "use of attribute %r is prohibited"
 msgstr ""
 
+#: xmlschema/validators/exceptions.py:342
+#, python-format
+msgid "The content of element %r is not complete."
+msgstr ""
+
 #: xmlschema/validators/exceptions.py:345
 #, python-format
 msgid "Unexpected child with tag %r at position %d."
