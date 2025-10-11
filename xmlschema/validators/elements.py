@@ -487,8 +487,8 @@ class XsdElement(XsdComponent, ParticleMixin,
                                 dataobjects.DataBindingMeta(class_name, bases, attrs))
         return self.binding
 
-    def get_type(self, elem: Union[ElementType, ElementData],
-                 inherited: Optional[dict[str, Any]] = None) -> BaseXsdType:
+    def get_alternative_type(self, elem: Union[ElementType, ElementData],
+                             inherited: Optional[dict[str, Any]] = None) -> BaseXsdType:
         return self.type
 
     def get_attributes(self, xsd_type: BaseXsdType) -> 'XsdAttributeGroup':
@@ -633,7 +633,7 @@ class XsdElement(XsdComponent, ParticleMixin,
 
         if not context.level:
             # Need to set converter context with the right object (the resource can be lazy)
-            context.converter.set_context(obj, context.level)
+            context.converter.set_xmlns_context(obj, context.level)
         elif context.use_location_hints:
             # Use location hints for dynamic schema load
             self.check_dynamic_context(obj, validation, context)
@@ -642,14 +642,16 @@ class XsdElement(XsdComponent, ParticleMixin,
         value = content = None
         nilled = False
 
-        # Get the instance effective type
-        xsd_type = self.get_type(obj, inherited)
+        if not self.alternatives:
+            xsd_type = self.type
+        else:
+            xsd_type = self.get_alternative_type(obj, inherited)
+
         if nm.XSI_TYPE in obj.attrib and self.schema.meta_schema is not None:
             # Meta-schema elements ignore xsi:type (issue #350)
             type_name = obj.attrib[nm.XSI_TYPE].strip()
-            namespaces = context.converter.namespaces
             try:
-                xsd_type = self.maps.get_instance_type(type_name, xsd_type, namespaces)
+                xsd_type = self.maps.get_instance_type(type_name, xsd_type, context.namespaces)
             except (KeyError, TypeError) as err:
                 context.validation_error(validation, self, err, obj)
             else:
@@ -801,7 +803,7 @@ class XsdElement(XsdComponent, ParticleMixin,
                     value = str(value)
 
         context.id_list = id_list
-        xmlns = context.converter.set_context(obj, context.level)  # Purge existing sub-contexts
+        xmlns = context.converter.set_xmlns_context(obj, context.level)  # Purge existing sub-contexts
 
         if isinstance(context, DecodeContext):
             element_data = ElementData(obj.tag, value, content, attributes, xmlns)
@@ -941,8 +943,11 @@ class XsdElement(XsdComponent, ParticleMixin,
         if context.max_depth is not None and context.max_depth == 0 and not context.level:
             return None
 
+        tag, text, content, attributes, xmlns = element_data
+        context.elem = None
+
         if self.abstract:
-            if self.name == element_data.tag and context.converter.losslessly:
+            if self.name == tag and context.converter.losslessly:
                 reason = _("can't use an abstract element in an instance")
                 context.validation_error(validation, self, reason, obj)
             elif self.name not in self.maps.substitution_groups:
@@ -951,7 +956,7 @@ class XsdElement(XsdComponent, ParticleMixin,
                 context.validation_error(validation, self, reason, obj)
             else:
                 for xsd_element in self.iter_substitutes():
-                    if element_data.tag == xsd_element.name:
+                    if tag == xsd_element.name:
                         return xsd_element.raw_encode(obj, validation, context)
                 else:
                     # In some cases the original tag could be missed, so try each
@@ -962,24 +967,26 @@ class XsdElement(XsdComponent, ParticleMixin,
                         reason = _("can't use an abstract XSD element for validation")
                         context.validation_error(validation, self, reason, obj)
 
-        elem = context.create_element(element_data.tag)
+        if not self.alternatives:
+            xsd_type = self.type
+        else:
+            xsd_type = self.get_alternative_type(element_data)
 
-        xsd_type = self.get_type(element_data)
-        if nm.XSI_TYPE in element_data.attributes and self.schema.meta_schema is not None:
-            type_name = element_data.attributes[nm.XSI_TYPE].strip()
+        if nm.XSI_TYPE in attributes and self.schema.meta_schema is not None:
+            type_name = attributes[nm.XSI_TYPE].strip()
             try:
                 xsd_type = self.maps.get_instance_type(
-                    type_name, xsd_type, context.converter
+                    type_name, xsd_type, context.namespaces
                 )
             except (KeyError, TypeError) as err:
                 errors.append(err)
             else:
-                default_namespace = context.converter.get('')
+                default_namespace = context.namespaces.get('')
                 if default_namespace and not isinstance(xsd_type, XsdSimpleType):
                     # Adjust attributes mapped into default namespace
 
                     ns_part = f'{{{default_namespace}}}'
-                    for k in list(element_data.attributes):
+                    for k in list(attributes):
                         if not k.startswith(ns_part):
                             continue
                         elif k in xsd_type.attributes:
@@ -987,28 +994,25 @@ class XsdElement(XsdComponent, ParticleMixin,
 
                         local_name = k[len(ns_part):]
                         if local_name in xsd_type.attributes:
-                            element_data.attributes[local_name] = element_data.attributes[k]
-                            del element_data.attributes[k]
+                            attributes[local_name] = attributes[k]
+                            del attributes[k]
 
         attribute_group = self.get_attributes(xsd_type)
         context.level += 1
         try:
-            attributes = attribute_group.raw_encode(
-                element_data.attributes, validation, context
-            )
+            attrib = {
+                k: v for k, v in attribute_group.raw_encode(attributes, validation, context)
+            }
         except XMLSchemaValidationError as err:
             errors.append(err)
-            elem.attrib.update(
-                raw_encode_attributes(element_data.attributes)
-            )
-        else:
-            if attributes:
-                elem.attrib.update(attributes)
+            attrib = raw_encode_attributes(attributes)
         finally:
             context.level -= 1
 
-        if nm.XSI_NIL in element_data.attributes:
-            xsi_nil = element_data.attributes[nm.XSI_NIL].strip()
+        context.elem = elem = context.create_element(tag, attrib)
+
+        if nm.XSI_NIL in attributes:
+            xsi_nil = attributes[nm.XSI_NIL].strip()
             if not self.nillable:
                 errors.append("element is not nillable.")
             elif xsi_nil not in ('0', '1', 'true', 'false'):
@@ -1017,7 +1021,7 @@ class XsdElement(XsdComponent, ParticleMixin,
                 pass
             elif self.fixed is not None:
                 errors.append("xsi:nil='true' but the element has a fixed value.")
-            elif element_data.text not in (None, '') or element_data.content:
+            elif text not in (None, '') or content:
                 errors.append("xsi:nil='true' but the element is not empty.")
             else:
                 for e in errors:
@@ -1025,12 +1029,12 @@ class XsdElement(XsdComponent, ParticleMixin,
                 return elem
 
         if isinstance(xsd_type, XsdSimpleType):
-            if element_data.content:
-                errors.append("a simpleType element can't has child elements.")
+            if content:
+                errors.append("a simpleType element can't have child elements.")
 
-            if element_data.text is not None:
+            if text is not None:
                 try:
-                    elem.text = xsd_type.raw_encode(element_data.text, validation, context)
+                    elem.text = xsd_type.raw_encode(text, validation, context)
                 except XMLSchemaValidationError as err:
                     if err.elem is not None:
                         raise
@@ -1044,11 +1048,9 @@ class XsdElement(XsdComponent, ParticleMixin,
         elif isinstance(xsd_type.content, XsdSimpleType):
             if xsd_type.content.max_length == 0:
                 pass
-            elif element_data.text is not None:
+            elif text is not None:
                 try:
-                    elem.text = xsd_type.content.raw_encode(
-                        element_data.text, validation, context
-                    )
+                    elem.text = xsd_type.content.raw_encode(text, validation, context)
                 except XMLSchemaValidationError as err:
                     if err.elem is not None:
                         raise
@@ -1060,6 +1062,7 @@ class XsdElement(XsdComponent, ParticleMixin,
                 elem.text = self.default
 
         else:
+            element_data = ElementData(tag, text, content, attrib, xmlns)
             context.level += 1
             try:
                 xsd_type.content.raw_encode(element_data, validation, context)
@@ -1328,11 +1331,8 @@ class Xsd11Element(XsdElement):
                     yield xsd_element
                     yield from xsd_element.iter_substitutes()
 
-    def get_type(self, elem: Union[ElementType, ElementData],
-                 inherited: Optional[dict[str, Any]] = None) -> BaseXsdType:
-        if not self.alternatives:
-            return self.type
-
+    def get_alternative_type(self, elem: Union[ElementType, ElementData],
+                             inherited: Optional[dict[str, Any]] = None) -> BaseXsdType:
         if isinstance(elem, ElementData):
             if elem.attributes:
                 attrib = raw_encode_attributes(elem.attributes)
